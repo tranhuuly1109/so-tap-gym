@@ -1,0 +1,2 @@
+# Keep the signing key out of the public repository.
+app/personal.keystore
