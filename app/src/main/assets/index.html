@@ -465,7 +465,13 @@ async function sync(){
     const url='https://firestore.googleapis.com/v1/projects/'+encodeURIComponent(mine.projectId)+'/databases/(default)/documents/users/'+mine.uid;
     const headers={Authorization:'Bearer '+await idToken(),'Content-Type':'application/json'};
     let doc=null;
-    try{doc=await call(url,{headers,cache:'no-store'})}catch(e){if(e.status!==404||!/not found/i.test(e.message)||/database/i.test(e.message))throw e}
+    try{doc=await call(url,{headers,cache:'no-store'})}catch(e){
+      // Firestore doc-missing errors include "/databases/" in the document path.
+      // Match only the missing user document, not an unavailable database.
+      const missingUserDoc=e.status===404&&e.code==='NOT_FOUND'&&
+        /^Document ".+\/documents\/users\/[^/]+" not found\.?$/i.test(e.message);
+      if(!missingUserDoc)throw e;
+    }
     const remote=doc?toRoot(JSON.parse(doc.fields.json.stringValue))||undefined:undefined;
     if(cloud!==mine)return;
     let base;try{base=toRoot(JSON.parse(localStorage.getItem(BKEY)))||undefined}catch(e){}
