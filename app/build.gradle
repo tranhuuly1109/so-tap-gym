@@ -1,0 +1,14 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'com.ca.nhan.gym'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.ca.nhan.gym'
+        minSdk 24
+        targetSdk 35
+        versionCode 2
+        versionName '1.1'
+    }
+    // Khoa ky co dinh de cai de ban moi ma khong mat du lieu
+    signingConfigs { debug { storeFile file('personal.keystore'); storePassword 'android'; keyAlias 'gym'; keyPassword 'android' } }
+}
