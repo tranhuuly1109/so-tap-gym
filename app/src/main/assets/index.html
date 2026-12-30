@@ -73,13 +73,28 @@ nav span{display:block;font-size:20px;line-height:26px}
 const KEY='gymlog.v1';
 const DOW=['CN','T2','T3','T4','T5','T6','T7'];
 const FULL=['Chủ nhật','Thứ hai','Thứ ba','Thứ tư','Thứ năm','Thứ sáu','Thứ bảy'];
-let data={plan:{},log:{},restSec:90,profile:{height:'',sex:''},body:{}};
+const blankPerson=name=>({name,plan:{},log:{},body:{},profile:{height:'',sex:''},restSec:90});
 let memoryOnly=false;
-function valid(d){return d&&typeof d.plan==='object'&&d.plan&&typeof d.log==='object'&&d.log}
-try{const s=JSON.parse(localStorage.getItem(KEY));if(valid(s))data=Object.assign(data,s)}catch(e){memoryOnly=true}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(data));memoryOnly=false}catch(e){memoryOnly=true}}
+function valid(d){return !!d&&typeof d.plan==='object'&&!!d.plan&&typeof d.log==='object'&&!!d.log}
+// nhận cả dữ liệu bản cũ (một người) lẫn bản mới (nhiều người)
+function toRoot(d){
+  if(d?.people&&Object.keys(d.people).length&&Object.values(d.people).every(valid)){
+    for(const id in d.people)d.people[id]=Object.assign(blankPerson('Tôi'),d.people[id]);
+    return d;
+  }
+  return valid(d)?{people:{me:Object.assign(blankPerson('Tôi'),d)}}:null;
+}
+let root={people:{me:blankPerson('Tôi')}},who='me',data;
+try{root=toRoot(JSON.parse(localStorage.getItem('gymlog.v1')))||root;who=localStorage.getItem('gymlog.who')||who}catch(e){memoryOnly=true}
+function pick(id){
+  who=root.people[id]?id:Object.keys(root.people)[0];data=root.people[who];
+  try{localStorage.setItem('gymlog.who',who)}catch(e){}
+}
+pick(who);
+function persist(){try{localStorage.setItem(KEY,JSON.stringify(root));memoryOnly=false}catch(e){memoryOnly=true}}
+function save(){persist();schedule(3000)}
 
-let tab='today',day=new Date().getDay(),editing=null,armed=null,restEnd=0,month=new Date(),picked=null,msg='';
+let tab='today',day=new Date().getDay(),editing=null,armed=null,rest={},month=new Date(),picked=null,msg='';
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pad=n=>String(n).padStart(2,'0');
@@ -90,7 +105,7 @@ const ytOk=u=>/^https:\/\/((www|m)\.)?(youtube\.com|youtu\.be)\//i.test(u);
 const link=u=>ytOk(u)?`<a href="${esc(u)}" target="_blank" rel="noopener">▶ Xem cách tập</a>`:'';
 const spec=x=>`Gợi ý: ${esc(x.sets)} set × ${esc(x.reps)} lần`;
 // chuyen du lieu ban cu (done: true/false) sang tung set co so kg, so lan rieng
-function upgrade(){for(const l of Object.values(data.log))for(const r of Object.values(l.items)){
+function upgrade(){for(const q of Object.values(root.people))for(const l of Object.values(q.log))for(const r of Object.values(l.items)){
   if(!r.rows){r.rows=Array.from({length:Math.max(+r.sets||0,r.done?.length||0)},(_,i)=>({kg:r.kg??'',reps:r.reps??'',done:!!r.done?.[i]}));delete r.done}}}
 upgrade();
 const blank=x=>Array.from({length:+x.sets||1},()=>({kg:'',reps:x.reps,done:false}));
@@ -146,6 +161,14 @@ function todayBody(){
     <div class="two">${INPUTS.map(([m,l,u])=>`<div><label for="t_${m}">${l} (${u})</label><input id="t_${m}" data-bm="${m}" type="number" min="0" step="any" inputmode="decimal" value="${esc(r[m])}"></div>`).join('')}</div>
     <div id="fatText" style="margin-top:8px">${fatText()}</div><div class="mut">Tự lưu khi bạn nhập.</div></details>`;
 }
+const people=()=>Object.entries(root.people);
+const switcher=()=>people().length<2?'':`<div class="row" style="margin:0 0 8px">${people().map(([id,q])=>`<button class="grow ${id===who?'pri':''}" data-a="who" data-id="${id}">👤 ${esc(q.name)}</button>`).join('')}</div>`;
+function peopleCard(){
+  return `<div class="card"><h2>Người dùng</h2>${switcher()}
+    <label for="pname">Tên người đang chọn</label><input id="pname" maxlength="30" value="${esc(data.name)}">
+    <form id="personForm"><label for="newName">Thêm người mới</label><div class="row" style="margin-top:0"><input id="newName" class="grow" style="width:auto" maxlength="30" placeholder="Ví dụ: Vợ"><button>Thêm</button></div></form>
+    ${people().length>1?`<div class="row"><button data-a="delPerson">${armed==='person'?'Bấm lần nữa: xoá hết dữ liệu của '+esc(data.name):'Xoá '+esc(data.name)}</button></div>`:''}</div>`;
+}
 function todayView(){
   const now=new Date(),p=plan(now.getDay()),log=data.log[key(now)];
   let h=`<h1>${FULL[now.getDay()]}, ${pad(now.getDate())}/${pad(now.getMonth()+1)}</h1>
@@ -174,6 +197,7 @@ function planView(){
     ${x.note?`<div class="note">${esc(x.note)}</div>`:''}<div class="row">${link(x.url)}</div>
     <div class="row"><button data-a="edit" data-id="${x.id}">Sửa</button>${i?`<button data-a="up" data-id="${x.id}">↑</button>`:''}
     <button data-a="del" data-id="${x.id}">${armed===x.id?'Bấm lần nữa để xoá':'Xoá'}</button></div></div>`).join('');
+  for(const [id,q] of people())if(id!==who&&q.plan[day]?.items.length)h+=`<div class="row"><button class="grow" data-a="copy" data-id="${id}">${armed==='copy'+id?'Bấm lần nữa để thay lịch '+FULL[day].toLowerCase()+' này':'Chép lịch '+FULL[day].toLowerCase()+' của '+esc(q.name)}</button></div>`;
   return h+(editing==='new'?form({name:'',reps:10,sets:3,url:'',note:''}):`<div class="row"><button class="pri grow" data-a="edit" data-id="new">+ Thêm bài tập</button></div>`);
 }
 function form(x){return `<form class="card" id="ex">
@@ -256,7 +280,7 @@ function bodyView(){
   return h;
 }
 
-function settingsView(){return `<h1>Cài đặt</h1>
+function settingsView(){return `<h1>Cài đặt</h1>${peopleCard()}${cloudCard()}
   <div class="card"><h2>Thời gian nghỉ giữa set</h2><label for="restSec">Số giây (0 là tắt)</label><input id="restSec" type="number" min="0" max="900" value="${esc(data.restSec)}"></div>
   <div class="card"><h2>Sao lưu và chuyển máy</h2><div class="mut">Bấm Tạo bản sao lưu, sao chép đoạn chữ rồi cất vào ghi chú. Ở máy kia, dán vào ô và bấm Khôi phục.</div>
   <label for="backup">Dữ liệu sao lưu</label><textarea id="backup" rows="5"></textarea>
@@ -264,7 +288,7 @@ function settingsView(){return `<h1>Cài đặt</h1>
   <div class="mut">${esc(msg)}</div></div>`}
 
 function render(){
-  $('view').innerHTML=(memoryOnly?'<div class="card">Trình duyệt đang chặn lưu dữ liệu. Thông tin sẽ mất khi đóng trang.</div>':'')+
+  $('view').innerHTML=(tab==='settings'?'':switcher())+(memoryOnly?'<div class="card">Trình duyệt đang chặn lưu dữ liệu. Thông tin sẽ mất khi đóng trang.</div>':'')+
     {today:todayView,plan:planView,history:historyView,body:bodyView,settings:settingsView}[tab]();
   $('nav').innerHTML=[['today','Hôm nay','🏋️'],['plan','Lịch tuần','🗓️'],['history','Lịch sử','📈'],['body','Chỉ số','📏'],['settings','Cài đặt','⚙️']].map(([t,l,ic])=>`<button class="${t===tab?'sel':''}" data-a="tab" data-t="${t}"><span aria-hidden="true">${ic}</span>${l}</button>`).join('');
   tick();
@@ -281,9 +305,9 @@ function tick(){
       const s=Math.max(0,Math.floor(((all?l.last:now.getTime())-l.start)/1000));
       $('elapsed').textContent=' · Đã tập '+Math.floor(s/60)+':'+pad(s%60)}
   }
-  if(restEnd){const s=Math.ceil((restEnd-now)/1000);
-    if(s<=0){restEnd=0;$('rest').hidden=true;try{navigator.vibrate&&navigator.vibrate([300,100,300])}catch(e){}}
-    else{$('rest').hidden=false;$('restText').textContent='Nghỉ còn '+Math.floor(s/60)+':'+pad(s%60)}}
+  for(const id in rest)if(rest[id]<=now){delete rest[id];try{navigator.vibrate&&navigator.vibrate([300,100,300])}catch(e){}}
+  $('rest').hidden=!rest[who];
+  if(rest[who]){const s=Math.ceil((rest[who]-now)/1000);$('restText').textContent=(people().length>1?data.name+' · ':'')+'Nghỉ còn '+Math.floor(s/60)+':'+pad(s%60)}
   if(key(now)!==shownDay){shownDay=key(now);if(tab==='today'||tab==='history')render()}
 }
 setInterval(tick,500);
@@ -296,8 +320,11 @@ document.addEventListener('focusout',()=>setTimeout(()=>{if(!typing(document.act
 document.addEventListener('click',e=>{
   const b=e.target.closest('[data-a]');if(!b)return;
   const {a,id}=b.dataset;
-  if(a!=='del'&&a!=='import')armed=null;
-  if(a==='stopRest'){restEnd=0;$('rest').hidden=true;return}
+  if(a!=='del'&&a!=='import'&&a!=='copy'&&a!=='delPerson')armed=null;
+  if(a==='who'){pick(id);editing=null;picked=null;bodyDate=null;armed=null;msg=''}
+  if(a==='delPerson'){if(armed==='person'){delete root.people[who];delete rest[who];pick();armed=null;save()}else armed='person'}
+  if(a==='copy'){if(armed==='copy'+id){const src=root.people[id].plan[day];data.plan[day]={title:src.title,items:src.items.map(x=>({...x,id:uid()}))};editing=null;armed=null;save()}else armed='copy'+id}
+  if(a==='stopRest'){delete rest[who];$('rest').hidden=true;return}
   if(a==='tab'){tab=b.dataset.t;editing=null;msg='';bodyDate=null}
   if(a==='goPlan'){tab='plan';day=new Date().getDay()}
   if(a==='peek'){tab='plan';day=+b.dataset.d}
@@ -316,26 +343,29 @@ document.addEventListener('click',e=>{
       if(a==='set'){const v=r.rows[i];v.done=!v.done;
         if(v.done){const now=Date.now();l.start=l.start||now;l.last=now;
           const nx=r.rows[i+1];if(nx&&!nx.done&&nx.kg==='')nx.kg=v.kg;
-          if(data.restSec>0)restEnd=now+data.restSec*1000}
-        else if(!trained(l)){delete l.start;restEnd=0;$('rest').hidden=true}}
+          if(data.restSec>0)rest[who]=now+data.restSec*1000}
+        else if(!trained(l)){delete l.start;delete rest[who];$('rest').hidden=true}}
       save()}
     if(a==='note'){render();document.querySelector(`.setnote[data-id="${id}"][data-i="${b.dataset.i}"]`)?.focus();return}}
+  if(a==='syncNow'){sync();return}
+  if(a==='logout'){cloud=null;token={v:'',exp:0};syncMsg='';try{localStorage.removeItem(CKEY);localStorage.removeItem(BKEY)}catch(err){}}
   if(a==='metric')metric=b.dataset.m;
   if(a==='bodyDay'){bodyDate=b.dataset.k;msg='Đang sửa ngày '+short(bodyDate)+'. Xoá trống hết rồi Lưu để xoá ngày này.'}
   if(a==='month'){month=new Date(month.getFullYear(),month.getMonth()+ +b.dataset.s,1);picked=null}
   if(a==='pick')picked=b.dataset.k;
-  if(a==='export'){const t=$('backup');t.value=JSON.stringify(data);t.select();
+  if(a==='export'){const t=$('backup');t.value=JSON.stringify(root);t.select();
     let ok=false;try{ok=document.execCommand('copy')}catch(err){}
     return void(b.textContent=ok?'Đã sao chép':'Hãy tự sao chép đoạn chữ')}
   if(a==='import'){const text=$('backup').value;
     let d=null;try{d=JSON.parse(text)}catch(err){}
-    if(!valid(d)){armed=null;msg='Dữ liệu dán vào không đúng định dạng.'}
-    else if(armed==='import'){data=Object.assign({restSec:90,profile:{height:'',sex:''},body:{}},d);armed=null;upgrade();save();msg='Đã khôi phục.'}
+    if(!d?.people?!valid(d):!toRoot(d)){armed=null;msg='Dữ liệu dán vào không đúng định dạng.'}
+    else if(armed==='import'){if(d.people)root=d;else root.people[who]=Object.assign(blankPerson(data.name),d);pick(who);armed=null;upgrade();save();msg='Đã khôi phục.'}
     else{armed='import';b.textContent='Bấm lần nữa để ghi đè';return}}
   render();
 });
 document.addEventListener('input',e=>{
   if(e.target.id==='height'||e.target.id==='sex'){data.profile[e.target.id]=e.target.value;save();$('bmi').innerHTML=bmiText();$('fatText').innerHTML=fatText()}
+  if(e.target.id==='pname'&&e.target.value.trim()){data.name=e.target.value.trim();save()}
   const bm=e.target.dataset.bm;
   if(bm){const k=key(new Date()),r=data.body[k]||{},v=e.target.value;
     if(v!==''&&+v>0)r[bm]=+v;else delete r[bm];
@@ -352,6 +382,17 @@ document.addEventListener('change',e=>{
 document.addEventListener('toggle',e=>{if(e.target.id==='todayBody')bodyOpen=e.target.open},true);
 document.addEventListener('submit',e=>{
   e.preventDefault();
+  if(e.target.id==='cloudForm'){
+    status('Đang đăng nhập...');
+    login($('cKey').value.trim(),$('cProject').value.trim(),$('cEmail').value.trim(),$('cPass').value)
+      .then(()=>{document.activeElement?.blur();render();sync()})
+      .catch(err=>status('Không đăng nhập được: '+(err instanceof TypeError?'không có mạng':err.message)));
+    return;
+  }
+  if(e.target.id==='personForm'){
+    const name=$('newName').value.trim();if(!name)return;
+    const id=uid();root.people[id]=blankPerson(name);pick(id);document.activeElement?.blur();save();render();return;
+  }
   if(e.target.id==='bodyForm'){
     const date=$('bdate').value||key(new Date()),rec={};
     for(const [m] of INPUTS){const v=$('m_'+m).value;if(v!==''&&+v>0)rec[m]=+v}
@@ -365,7 +406,109 @@ document.addEventListener('submit',e=>{
   if(editing==='new')p.items.push({id:uid(),...v});else Object.assign(p.items.find(x=>x.id===editing),v);
   editing=null;save();render();
 });
+
+/* ===== Đồng bộ qua Firebase (gọi thẳng REST, không cần thư viện) ===== */
+const CKEY='gymlog.cloud',BKEY='gymlog.base';
+let cloud=null,syncMsg='',syncing=false,again=false,syncTimer=0,token={v:'',exp:0};
+try{cloud=JSON.parse(localStorage.getItem(CKEY))}catch(e){}
+const inArtifact=/claude|anthropic/.test(location.hostname);
+const isObj=v=>v&&typeof v==='object'&&!Array.isArray(v);
+const eq=(a,b)=>a===b||(Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((v,i)=>eq(v,b[i])))||
+  (isObj(a)&&isObj(b)&&Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>k in b&&eq(a[k],b[k])));
+const empty=v=>v===undefined||v===''||(Array.isArray(v)&&!v.length);
+// gộp ba bên: bản lần đồng bộ trước (base), bản trên máy, bản trên mạng
+function merge(base,local,remote){
+  if(eq(local,remote)||eq(remote,base))return local;
+  if(eq(local,base))return remote;
+  // danh sách bài tập: gộp theo mã từng bài để không mất bài thêm ở máy kia
+  const byId=v=>Array.isArray(v)&&v.every(x=>x&&x.id);
+  if(byId(local)&&byId(remote)){
+    const map=v=>Object.fromEntries((v||[]).map(x=>[x.id,x]));
+    const m=merge(map(base),map(local),map(remote));
+    return [...new Set([...local,...remote].map(x=>x.id))].filter(id=>m[id]).map(id=>m[id]);
+  }
+  if(isObj(local)&&isObj(remote)){
+    const out={};
+    for(const k of new Set([...Object.keys(local),...Object.keys(remote)])){const v=merge(base?.[k],local[k],remote[k]);if(v!==undefined)out[k]=v}
+    return out;
+  }
+  if(base===undefined)return empty(remote)?local:remote;
+  return local;
+}
+async function call(url,opt){
+  const res=await fetch(url,opt),json=await res.json().catch(()=>({}));
+  if(!res.ok){const err=new Error(json.error?.message||('Lỗi '+res.status));err.status=res.status;err.code=json.error?.status;throw err}
+  return json;
+}
+async function idToken(){
+  if(token.v&&Date.now()<token.exp)return token.v;
+  const r=await call('https://securetoken.googleapis.com/v1/token?key='+encodeURIComponent(cloud.apiKey),
+    {method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'grant_type=refresh_token&refresh_token='+encodeURIComponent(cloud.refresh)});
+  token={v:r.id_token,exp:Date.now()+(r.expires_in-60)*1000};
+  return token.v;
+}
+async function login(apiKey,projectId,email,password){
+  const r=await call('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key='+encodeURIComponent(apiKey),
+    {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,password,returnSecureToken:true})});
+  cloud={apiKey,projectId,email,uid:r.localId,refresh:r.refreshToken};
+  token={v:r.idToken,exp:Date.now()+(r.expiresIn-60)*1000};
+  localStorage.setItem(CKEY,JSON.stringify(cloud));localStorage.removeItem(BKEY);
+}
+const isTyping=()=>document.activeElement?.matches?.('input,textarea,select');
+function status(t){syncMsg=t;if($('syncMsg'))$('syncMsg').textContent=t}
+async function sync(){
+  if(!cloud||inArtifact)return;
+  if(syncing){again=true;return}
+  syncing=true;clearTimeout(syncTimer);status('Đang đồng bộ...');
+  const mine=cloud;
+  try{
+    const url='https://firestore.googleapis.com/v1/projects/'+encodeURIComponent(mine.projectId)+'/databases/(default)/documents/users/'+mine.uid;
+    const headers={Authorization:'Bearer '+await idToken(),'Content-Type':'application/json'};
+    let doc=null;
+    try{doc=await call(url,{headers,cache:'no-store'})}catch(e){if(e.status!==404||!/not found/i.test(e.message)||/database/i.test(e.message))throw e}
+    const remote=doc?toRoot(JSON.parse(doc.fields.json.stringValue))||undefined:undefined;
+    if(cloud!==mine)return;
+    let base;try{base=toRoot(JSON.parse(localStorage.getItem(BKEY)))||undefined}catch(e){}
+    let changed=false;
+    if(remote){
+      // máy mới còn trống thì lấy nguyên dữ liệu trên mạng
+      const fresh=!base&&eq(root,{people:{me:blankPerson('Tôi')}});
+      const m=fresh?remote:merge(base,JSON.parse(JSON.stringify(root)),remote);
+      if(!eq(m,root)){root=m;pick(who);upgrade();persist();changed=true}
+    }
+    const sent=JSON.stringify(root);
+    if(!remote||!eq(JSON.parse(sent),remote)){
+      // chỉ ghi nếu trên mạng chưa bị máy khác sửa trong lúc này
+      const cond=doc?'currentDocument.updateTime='+encodeURIComponent(doc.updateTime):'currentDocument.exists=false';
+      await call(url+'?'+cond,{method:'PATCH',headers,body:JSON.stringify({fields:{json:{stringValue:sent}}})});
+    }
+    localStorage.setItem(BKEY,sent);
+    status('Đã đồng bộ lúc '+new Date().toLocaleTimeString('vi-VN'));
+    if(changed&&!isTyping())render();
+  }catch(e){
+    if(e.code==='FAILED_PRECONDITION'||e.code==='ALREADY_EXISTS')again=true;
+    status('Chưa đồng bộ được: '+(e instanceof TypeError?'không có mạng':e.message));
+  }finally{
+    syncing=false;
+    if(again){again=false;schedule(1500)}
+  }
+}
+function schedule(ms){if(!cloud||inArtifact)return;clearTimeout(syncTimer);syncTimer=setTimeout(sync,ms)}
+function cloudCard(){
+  const head='<div class="card"><h2>Tự đồng bộ (Firebase)</h2>';
+  if(inArtifact)return head+'<div class="mut">Trang xem trước trong Claude không kết nối được Firebase. Hãy dùng bản web trên GitHub hoặc app Android.</div></div>';
+  if(cloud)return head+`<div class="mut">Đang đăng nhập: ${esc(cloud.email)}</div><div class="mut" id="syncMsg">${esc(syncMsg)}</div>
+    <div class="row"><button class="pri grow" data-a="syncNow">Đồng bộ ngay</button><button data-a="logout">Đăng xuất</button></div></div>`;
+  return head+`<form id="cloudForm"><label for="cProject">Project ID</label><input id="cProject" autocapitalize="off" autocomplete="off" required>
+    <label for="cKey">Web API Key</label><input id="cKey" autocapitalize="off" autocomplete="off" required>
+    <label for="cEmail">Email</label><input id="cEmail" type="email" required>
+    <label for="cPass">Mật khẩu</label><input id="cPass" type="password" required>
+    <div class="row"><button class="pri grow">Đăng nhập và đồng bộ</button></div><div class="mut" id="syncMsg">${esc(syncMsg)}</div></form></div>`;
+}
+document.addEventListener('visibilitychange',()=>schedule(0));
+addEventListener('online',()=>schedule(0));
 render();
+schedule(300);
 </script>
 </body>
 </html>
